@@ -7,6 +7,7 @@ use App\Models\AcademicResource;
 use App\Models\User;
 use App\Services\GroupAccess;
 use App\Services\NotificationService;
+use App\Services\Tenancy;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Storage;
@@ -22,21 +23,25 @@ class ResourceController extends Controller
         $type = $request->query('type');
         $groupId = $request->query('groupId');
         $status = $request->query('status');
-        $adminView = $request->user()?->role === 'Admin' && $request->boolean('admin');
+        $user = $request->user();
+        $adminView = $user?->isAdmin() && $request->boolean('admin');
 
         $resources = AcademicResource::query()
             ->with(['group', 'uploader'])
             ->when($groupId, fn ($query) => $query->where('academic_group_id', $groupId))
-            ->when($request->user()?->role !== 'Admin', function ($query) use ($request, $groupId) {
-                $memberGroupIds = $this->accessibleGroupIds($request->user());
+            ->when($user?->isAdmin(), fn ($query) => $query->visibleTo($user))
+            ->when(! $user?->isAdmin(), function ($query) use ($user, $groupId) {
+                $memberGroupIds = $this->accessibleGroupIds($user);
 
                 if ($groupId) {
                     abort_unless($memberGroupIds->contains((int) $groupId), 403);
                 }
 
-                $query->where(function ($scoped) use ($memberGroupIds) {
-                    $scoped->whereNull('academic_group_id')
-                        ->orWhereIn('academic_group_id', $memberGroupIds);
+                $query->where(function ($scoped) use ($memberGroupIds, $user) {
+                    $scoped->where(function ($personal) use ($user) {
+                        $personal->whereNull('academic_group_id')
+                            ->where('user_id', $user->id);
+                    })->orWhereIn('academic_group_id', $memberGroupIds);
                 });
             })
             ->when($type && $type !== 'All', fn ($query) => $query->where('type', $type))
@@ -63,9 +68,14 @@ class ResourceController extends Controller
             'file' => ['nullable', 'file', 'max:20480', 'extensions:pdf,doc,docx,ppt,pptx,xls,xlsx,csv,jpg,jpeg,png,gif,webp,webm,mp3,wav,ogg,m4a,aac'],
         ]);
 
+        $user = $request->user();
+        $group = null;
+
         if (! empty($attributes['groupId'])) {
-            $this->authorizeGroupAccess($request, (int) $attributes['groupId']);
+            $group = $this->authorizeGroupAccess($request, (int) $attributes['groupId']);
         }
+
+        $universityId = $group?->university_id ?? $user->university_id;
 
         $file = $request->file('file');
         $url = $attributes['url'] ?? null;
@@ -73,21 +83,24 @@ class ResourceController extends Controller
         $type = $attributes['type'] ?? null;
 
         if ($file) {
-            $path = $file->store('academic-resources', 'public');
+            $type = $this->typeFromExtension($file->getClientOriginalExtension());
+            // Keep voice notes / audio in a dedicated folder per the storage layout.
+            $folder = $type === 'AUDIO' ? 'voice-messages' : 'academic-resources';
+            $path = $file->store($folder, 'public');
             $url = '/storage/'.$path;
             $size = $this->humanSize($file->getSize());
-            $type = $this->typeFromExtension($file->getClientOriginalExtension());
         }
 
         $resource = AcademicResource::create([
+            'university_id' => $universityId,
             'academic_group_id' => $attributes['groupId'] ?? null,
-            'user_id' => $request->user()->id,
+            'user_id' => $user->id,
             'name' => $attributes['name'],
             'type' => $type ?? 'OTHER',
             'size' => $size,
             'url' => $url,
             'description' => $attributes['description'] ?? null,
-            'status' => $request->user()->role === 'Admin' ? 'approved' : 'pending',
+            'status' => $user->isAdmin() ? 'approved' : 'pending',
         ])->load(['group', 'uploader']);
 
         return response()->json(['resource' => $this->resourcePayload($resource)], 201);
@@ -95,7 +108,9 @@ class ResourceController extends Controller
 
     public function update(Request $request, AcademicResource $resource): JsonResponse
     {
-        abort_unless($request->user()?->role === 'Admin', 403);
+        $user = $request->user();
+        abort_unless($user?->isAdmin(), 403);
+        Tenancy::authorizeUniversity($user, $resource->university_id);
 
         $attributes = $request->validate([
             'status' => ['required', Rule::in(['approved', 'pending', 'rejected'])],
@@ -153,7 +168,12 @@ class ResourceController extends Controller
 
     public function destroy(Request $request, AcademicResource $resource): JsonResponse
     {
-        abort_unless($request->user()?->role === 'Admin' || $resource->user_id === $request->user()?->id, 403);
+        $user = $request->user();
+        $isOwner = $resource->user_id === $user?->id;
+        $isManagingAdmin = $user?->isSuperAdmin()
+            || ($user?->isUniversityAdmin() && (int) $resource->university_id === (int) $user->university_id);
+
+        abort_unless($isOwner || $isManagingAdmin, 403);
 
         $this->deleteStoredFile($resource->url);
         $resource->delete();
@@ -193,7 +213,13 @@ class ResourceController extends Controller
         $user = $request->user();
         abort_unless($user, 403);
 
-        if ($user->role === 'Admin') {
+        if ($user->isSuperAdmin()) {
+            return;
+        }
+
+        if ($user->isUniversityAdmin()) {
+            Tenancy::authorizeUniversity($user, $resource->university_id);
+
             return;
         }
 
@@ -244,13 +270,20 @@ class ResourceController extends Controller
     private function authorizeGroupAccess(Request $request, int $groupId): AcademicGroup
     {
         $group = AcademicGroup::query()->findOrFail($groupId);
+        $user = $request->user();
 
-        if ($request->user()?->role === 'Admin') {
+        if ($user?->isSuperAdmin()) {
+            return $group;
+        }
+
+        if ($user?->isUniversityAdmin()) {
+            Tenancy::authorizeUniversity($user, $group->university_id);
+
             return $group;
         }
 
         abort_unless(
-            $this->accessibleGroupIds($request->user())->contains($group->id),
+            $this->accessibleGroupIds($user)->contains($group->id),
             403,
             'You can only access resources for groups you belong to.',
         );

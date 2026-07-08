@@ -6,6 +6,7 @@ use App\Models\AcademicGroup;
 use App\Models\Course;
 use App\Models\User;
 use App\Services\GroupAccess;
+use App\Services\Tenancy;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
@@ -14,20 +15,25 @@ class AcademicGroupController extends Controller
 {
     public function index(Request $request): JsonResponse
     {
+        $user = $request->user();
+
         Course::query()
             ->where('is_active', true)
+            ->when(! $user?->isSuperAdmin(), fn ($query) => $query->where('university_id', $user?->university_id))
             ->each(function (Course $course) {
-            $group = $this->syncCourseGroup($course);
-            $this->syncCourseMembers($group, $course);
-        });
+                $group = $this->syncCourseGroup($course);
+                $this->syncCourseMembers($group, $course);
+            });
 
         $query = AcademicGroup::query()
             ->with(['course', 'members.courseRecord', 'linkedClassGroups.course', 'creator'])
             ->orderBy('name');
 
-        if ($request->user()?->role !== 'Admin') {
-            $accessibleIds = GroupAccess::accessibleGroupIds($request->user());
+        if (! $user?->isAdmin()) {
+            $accessibleIds = GroupAccess::accessibleGroupIds($user);
             $query->whereIn('id', $accessibleIds);
+        } else {
+            $query->visibleTo($user);
         }
 
         $groups = $query->get()
@@ -38,7 +44,8 @@ class AcademicGroupController extends Controller
 
     public function store(Request $request): JsonResponse
     {
-        abort_unless($request->user()?->role === 'Admin', 403);
+        $user = $request->user();
+        abort_unless($user?->isAdmin(), 403);
 
         $attributes = $request->validate([
             'courseId' => ['required', 'integer', 'exists:courses,id'],
@@ -49,6 +56,7 @@ class AcademicGroupController extends Controller
         ]);
 
         $course = Course::query()->findOrFail($attributes['courseId']);
+        Tenancy::authorizeUniversity($user, $course->university_id);
 
         $group = $this->syncCourseGroup($course, [
             'name' => $attributes['name'] ?? null,
@@ -73,18 +81,28 @@ class AcademicGroupController extends Controller
 
     public function update(Request $request, AcademicGroup $group): JsonResponse
     {
-        abort_unless($request->user()?->role === 'Admin', 403);
+        $user = $request->user();
+        abort_unless($user?->isAdmin(), 403);
+        Tenancy::authorizeUniversity($user, $group->university_id);
         abort_unless($group->type === 'class', 422, 'Only class groups can be updated here.');
 
         $attributes = $request->validate([
             'courseId' => ['required', 'integer', 'exists:courses,id'],
             'studyYear' => ['nullable', 'integer', Rule::in([1, 2, 3, 4])],
             'name' => ['nullable', 'string', 'max:255'],
-            'code' => ['required', 'string', 'max:50', Rule::unique('academic_groups', 'code')->ignore($group->id)],
+            'code' => [
+                'required',
+                'string',
+                'max:50',
+                Rule::unique('academic_groups', 'code')
+                    ->where(fn ($query) => $query->where('university_id', $group->university_id))
+                    ->ignore($group->id),
+            ],
             'description' => ['nullable', 'string', 'max:1000'],
         ]);
 
         $course = Course::query()->findOrFail($attributes['courseId']);
+        Tenancy::authorizeUniversity($user, $course->university_id);
 
         $group->update([
             'course_id' => $course->id,
@@ -101,7 +119,7 @@ class AcademicGroupController extends Controller
 
     public function destroy(Request $request, AcademicGroup $group): JsonResponse
     {
-        abort_unless($request->user()?->role === 'Admin', 403);
+        abort_unless($request->user()?->isAdmin(), 403);
 
         return response()->json([
             'message' => 'Groups are created automatically from courses. Delete the course to remove its group.',
@@ -124,6 +142,7 @@ class AcademicGroupController extends Controller
             'type' => $group->type,
             'code' => $group->code,
             'description' => $group->description,
+            'universityId' => $group->university_id,
             'courseId' => $group->course_id,
             'courseName' => $group->course?->name,
             'courseLevel' => $group->course?->level,
@@ -164,6 +183,7 @@ class AcademicGroupController extends Controller
         return AcademicGroup::query()->updateOrCreate(
             ['course_id' => $course->id],
             [
+                'university_id' => $course->university_id,
                 'name' => ($overrides['name'] ?? null) ?: "{$course->name} Academic Group",
                 'code' => strtoupper(($overrides['code'] ?? null) ?: "{$course->code}-GROUP"),
                 'description' => ($overrides['description'] ?? null) ?: "Auto-created academic group for {$course->name}.",

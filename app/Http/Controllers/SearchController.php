@@ -27,6 +27,7 @@ class SearchController extends Controller
 
         if (in_array($type, ['all', 'resources'], true)) {
             $resources = AcademicResource::query()
+                ->visibleTo($request->user())
                 ->with(['group', 'uploader'])
                 ->where('status', 'approved')
                 ->where(function ($scoped) use ($accessibleGroupIds) {
@@ -57,6 +58,7 @@ class SearchController extends Controller
 
         if (in_array($type, ['all', 'topics'], true)) {
             $topics = DiscussionPost::query()
+                ->visibleTo($request->user())
                 ->with(['author', 'group'])
                 ->whereIn('academic_group_id', $accessibleGroupIds)
                 ->where(function ($search) use ($like) {
@@ -81,6 +83,7 @@ class SearchController extends Controller
 
         if (in_array($type, ['all', 'announcements'], true)) {
             $announcements = Announcement::query()
+                ->visibleTo($request->user())
                 ->with(['author', 'group'])
                 ->whereIn('academic_group_id', $accessibleGroupIds)
                 ->where(function ($search) use ($like) {

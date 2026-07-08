@@ -67,6 +67,7 @@
           <tr>
             <th class="col-code">Code</th>
             <th class="col-name">Course Name</th>
+            <th v-if="isSuperAdmin" class="col-department">University</th>
             <th class="col-department">Department</th>
             <th class="col-level">Level</th>
             <th class="col-group">Academic group</th>
@@ -88,6 +89,9 @@
               <div class="course-name-cell">
                 <strong>{{ course.name }}</strong>
               </div>
+            </td>
+            <td v-if="isSuperAdmin" class="col-department">
+              <span class="department-name">{{ course.universityName || '—' }}</span>
             </td>
             <td class="col-department">
               <span class="department-name">{{ course.department || '—' }}</span>
@@ -120,7 +124,7 @@
           </tr>
           
           <tr v-if="filteredCourses.length === 0">
-            <td colspan="7" class="empty-row">
+            <td :colspan="isSuperAdmin ? 8 : 7" class="empty-row">
               <div class="empty-state">
                 <BookOpen :size="48" class="empty-icon" />
                 <h4>No courses found</h4>
@@ -174,6 +178,16 @@
           <form @submit.prevent="submitCourse" class="modal-form">
             <div class="modal-body">
               <div class="form-grid">
+                <div v-if="isSuperAdmin && !form.id" class="form-group full-width">
+                  <label class="form-label required">University</label>
+                  <select v-model="form.universityId" class="form-control" required>
+                    <option value="" disabled>Select university</option>
+                    <option v-for="university in universities" :key="university.id" :value="university.id">
+                      {{ university.name }} ({{ university.code }})
+                    </option>
+                  </select>
+                </div>
+
                 <div class="form-group">
                   <label class="form-label required">Course Code</label>
                   <input 
@@ -247,11 +261,16 @@ import { computed, onMounted, ref, watch } from 'vue';
 import { BookOpen, Edit, Plus, Search, Trash2, X } from '@lucide/vue';
 import BaseButton from '../../../shared/components/core/BaseButton.vue';
 import { courseService } from '../../../services/courseService';
+import { universityService } from '../../../services/universityService';
+import { useAuthStore } from '../../../stores/authStore';
 import { useToastStore } from '../../../stores/toastStore';
 
 const toasts = useToastStore();
+const auth = useAuthStore();
 const courseLevels = ['Certificate', 'Diploma', 'Bachelor', 'Masters', 'PhD'];
 const courses = ref([]);
+const universities = ref([]);
+const isSuperAdmin = computed(() => auth.isSuperAdmin);
 const searchQuery = ref('');
 const levelFilter = ref('');
 const statusFilter = ref('all');
@@ -266,7 +285,8 @@ const form = ref({
   name: '', 
   department: '', 
   level: 'Bachelor', 
-  isActive: true 
+  isActive: true,
+  universityId: '',
 });
 
 // Computed Properties
@@ -346,7 +366,7 @@ const getLevelBadgeClass = (level) => {
 };
 
 const resetForm = () => {
-  form.value = { id: null, code: '', name: '', department: '', level: 'Bachelor', isActive: true };
+  form.value = { id: null, code: '', name: '', department: '', level: 'Bachelor', isActive: true, universityId: '' };
 };
 
 const openCourseModal = () => {
@@ -369,9 +389,23 @@ const fetchCourses = async () => {
   }
 };
 
+const fetchUniversities = async () => {
+  if (!isSuperAdmin.value) return;
+  try {
+    universities.value = await universityService.listPublic();
+  } catch {
+    universities.value = [];
+  }
+};
+
 const submitCourse = async () => {
   if (!form.value.code.trim() || !form.value.name.trim() || !form.value.department.trim() || !form.value.level) {
     toasts.push('Please fill all required course details.');
+    return;
+  }
+
+  if (isSuperAdmin.value && !form.value.id && !form.value.universityId) {
+    toasts.push('Please choose a university for this course.');
     return;
   }
 
@@ -385,6 +419,10 @@ const submitCourse = async () => {
       level: form.value.level,
       isActive: form.value.isActive,
     };
+
+    if (isSuperAdmin.value && form.value.universityId) {
+      payload.universityId = form.value.universityId;
+    }
 
     if (form.value.id) {
       const response = await courseService.update(form.value.id, payload);
@@ -418,6 +456,7 @@ const editCourse = (course) => {
     department: course.department,
     level: course.level,
     isActive: course.isActive,
+    universityId: course.universityId ?? '',
   };
   courseModalOpen.value = true;
 };
@@ -437,6 +476,7 @@ const deleteCourse = async (course) => {
 
 onMounted(() => {
   fetchCourses();
+  fetchUniversities();
 });
 </script>
 

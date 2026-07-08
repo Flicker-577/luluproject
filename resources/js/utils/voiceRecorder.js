@@ -30,9 +30,21 @@ export const extensionForMimeType = (mimeType = '') => {
 
 const wait = (ms) => new Promise((resolve) => window.setTimeout(resolve, ms));
 
+// A few hundred bytes of opus already contains real audio. We mainly want to
+// reject completely empty captures, not valid short notes.
+const MIN_AUDIO_BYTES = 1200;
+
 export const verifyRecordedBlob = (blob) => new Promise((resolve) => {
   if (!blob?.size) {
     resolve(false);
+    return;
+  }
+
+  // MediaRecorder blobs are valid even when the browser cannot report a finite
+  // duration up front (Chrome/Edge report Infinity for webm/opus). Treat a
+  // reasonably sized blob as good audio without blocking on metadata.
+  if (blob.size >= MIN_AUDIO_BYTES) {
+    resolve(true);
     return;
   }
 
@@ -51,14 +63,15 @@ export const verifyRecordedBlob = (blob) => new Promise((resolve) => {
   };
 
   const timeout = window.setTimeout(() => {
-    finish(blob.size > 2000);
-  }, 3000);
+    finish(blob.size > 600);
+  }, 2500);
 
   audio.preload = 'metadata';
   audio.onloadedmetadata = () => {
-    finish(Number.isFinite(audio.duration) && audio.duration > 0.1);
+    // Infinity duration still means audio exists, just unknown length.
+    finish(audio.duration === Infinity || (Number.isFinite(audio.duration) && audio.duration > 0.05) || blob.size > 600);
   };
-  audio.onerror = () => finish(blob.size > 2000);
+  audio.onerror = () => finish(blob.size > 600);
   audio.src = url;
 });
 
@@ -67,6 +80,7 @@ export function createVoiceRecorder() {
   let recorder = null;
   let chunks = [];
   let cancelled = false;
+  let startedAt = 0;
 
   const stopStream = () => {
     stream?.getTracks().forEach((track) => track.stop());
@@ -78,6 +92,7 @@ export function createVoiceRecorder() {
     recorder = null;
     chunks = [];
     cancelled = false;
+    startedAt = 0;
   };
 
   const start = async () => {
@@ -116,6 +131,7 @@ export function createVoiceRecorder() {
 
     return new Promise((resolve, reject) => {
       recorder.onstart = () => {
+        startedAt = Date.now();
         resolve(recorder.mimeType || mimeType || 'audio/webm');
       };
       recorder.onerror = () => {
@@ -148,6 +164,7 @@ export function createVoiceRecorder() {
 
     const recordedChunks = [...chunks];
     const mimeType = activeRecorder.mimeType || chunks.find((chunk) => chunk.type)?.type || 'audio/webm';
+    const duration = startedAt ? Math.max(0, (Date.now() - startedAt) / 1000) : 0;
 
     stopStream();
     recorder = null;
@@ -158,7 +175,7 @@ export function createVoiceRecorder() {
     }
 
     const blob = new Blob(recordedChunks, { type: mimeType });
-    return { blob, mimeType };
+    return { blob, mimeType, duration: Math.round(duration * 10) / 10 };
   };
 
   const cancel = async () => {

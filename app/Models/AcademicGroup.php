@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Models\Concerns\BelongsToUniversity;
 use Database\Factories\AcademicGroupFactory;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Builder;
@@ -11,11 +12,11 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 
-#[Fillable(['course_id', 'created_by', 'name', 'code', 'description', 'study_year', 'type', 'joined', 'accent'])]
+#[Fillable(['university_id', 'course_id', 'created_by', 'name', 'code', 'description', 'study_year', 'type', 'joined', 'accent'])]
 class AcademicGroup extends Model
 {
     /** @use HasFactory<AcademicGroupFactory> */
-    use HasFactory;
+    use BelongsToUniversity, HasFactory;
 
     protected function casts(): array
     {

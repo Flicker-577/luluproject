@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Models\Course;
+use App\Models\University;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
@@ -13,10 +14,12 @@ class AuthApiTest extends TestCase
 
     public function test_a_student_can_register_and_receives_their_dashboard_redirect(): void
     {
-        $course = Course::factory()->create(['name' => 'Computer Science']);
+        $university = University::query()->create(['name' => 'Test University', 'code' => 'TST', 'status' => 'Active']);
+        $course = Course::factory()->create(['name' => 'Computer Science', 'university_id' => $university->id]);
 
         $response = $this->withHeader('Origin', 'http://localhost')->postJson('/api/register', [
             'name' => 'Jane Student',
+            'universityId' => $university->id,
             'regNumber' => 'BCS-200',
             'email' => 'jane@student.edu',
             'courseId' => $course->id,
@@ -27,12 +30,14 @@ class AuthApiTest extends TestCase
         $response->assertCreated()
             ->assertJsonPath('user.email', 'jane@student.edu')
             ->assertJsonPath('user.role', 'Student')
+            ->assertJsonPath('user.universityId', $university->id)
             ->assertJsonPath('redirect', '/dashboard');
 
         $this->assertAuthenticated();
         $this->assertDatabaseHas('users', [
             'email' => 'jane@student.edu',
             'course_id' => $course->id,
+            'university_id' => $university->id,
         ]);
     }
 

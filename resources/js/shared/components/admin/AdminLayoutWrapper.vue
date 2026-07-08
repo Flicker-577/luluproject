@@ -17,7 +17,7 @@
       
       <nav class="admin-nav">
         <RouterLink 
-          v-for="item in adminNavItems" 
+          v-for="item in visibleNavItems" 
           :key="item.to" 
           :to="item.to" 
           class="admin-nav-item"
@@ -56,10 +56,10 @@
             </div>
             <div class="admin-user-details">
               <span class="admin-user-name">{{ auth.user?.name || 'Admin User' }}</span>
-              <span class="admin-user-role">Administrator</span>
+              <span class="admin-user-role">{{ auth.isSuperAdmin ? 'Super Admin' : (auth.universityName || 'University Admin') }}</span>
             </div>
           </div>
-          <span class="admin-badge">Admin mode</span>
+          <span class="admin-badge">{{ auth.isSuperAdmin ? 'Platform' : 'Admin mode' }}</span>
         </div>
       </header>
       
@@ -72,11 +72,12 @@
 </template>
 
 <script setup>
-import { ref, watch } from 'vue';
+import { computed, ref, watch } from 'vue';
 import { useRouter, useRoute } from 'vue-router';
 import { 
   BarChart3, 
   BookOpen, 
+  Building2,
   FileCheck, 
   LayoutDashboard, 
   LogOut, 
@@ -96,6 +97,7 @@ const sidebarOpen = ref(false);
 
 const adminNavItems = [
   { to: '/admin', label: 'Overview', icon: LayoutDashboard },
+  { to: '/admin/universities', label: 'Universities', icon: Building2, superAdminOnly: true },
   { to: '/admin/students', label: 'Students', icon: Users },
   { to: '/admin/courses', label: 'Courses', icon: BookOpen },
   { to: '/admin/groups', label: 'Class Groups', icon: School },
@@ -104,6 +106,10 @@ const adminNavItems = [
   { to: '/admin/reports', label: 'Reports', icon: BarChart3 },
   { to: '/admin/profile', label: 'Profile', icon: BarChart3 },
 ];
+
+const visibleNavItems = computed(() => adminNavItems.filter(
+  (item) => !item.superAdminOnly || auth.isSuperAdmin,
+));
 
 const isActive = (path) => {
   if (path === '/admin') return route.path === '/admin';

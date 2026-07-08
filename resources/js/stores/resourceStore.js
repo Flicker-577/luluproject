@@ -27,8 +27,8 @@ export const useResourceStore = defineStore('resources', {
         this.loading = false;
       }
     },
-    async createResource(payload) {
-      const resource = await resourceService.create(payload);
+    async createResource(payload, onProgress = null) {
+      const resource = await resourceService.create(payload, onProgress);
       this.resources = [resource, ...this.resources.filter((item) => item.id !== resource.id)];
       return resource;
     },

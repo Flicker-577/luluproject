@@ -76,6 +76,27 @@
       </div>
 
       <div class="form-group">
+        <label class="form-label">University</label>
+        <div class="auth-input-group">
+          <span class="auth-input-icon"><School :size="20" /></span>
+          <select
+            v-model="form.universityId"
+            class="form-control"
+            required
+            :disabled="loading || universitiesLoading"
+            @change="onUniversityChange"
+          >
+            <option value="" disabled>
+              {{ universitiesLoading ? 'Loading universities...' : 'Select your university' }}
+            </option>
+            <option v-for="university in universities" :key="university.id" :value="university.id">
+              {{ university.name }} ({{ university.code }})
+            </option>
+          </select>
+        </div>
+      </div>
+
+      <div class="form-group">
         <label class="form-label">Course</label>
         <div class="course-dropdown" :class="{ open: isDropdownOpen }">
           <div class="auth-input-group">
@@ -84,8 +105,8 @@
               v-model="courseSearch"
               type="text"
               class="form-control course-input"
-              placeholder="Search for your course..."
-              :disabled="loading || coursesLoading"
+              :placeholder="form.universityId ? 'Search for your course...' : 'Select a university first'"
+              :disabled="loading || coursesLoading || !form.universityId"
               @focus="openDropdown"
               @input="onSearchInput"
             >
@@ -98,6 +119,9 @@
             <div v-if="coursesLoading" class="dropdown-loading">
               <div class="spinner-small"></div>
               <span>Loading courses...</span>
+            </div>
+            <div v-else-if="!form.universityId" class="dropdown-empty">
+              <p>Select a university to see its courses</p>
             </div>
             <div v-else-if="filteredCourses.length === 0" class="dropdown-empty">
               <p>No courses found</p>
@@ -160,18 +184,21 @@
 <script setup>
 import { computed, onMounted, onUnmounted, reactive, ref } from 'vue';
 import { useRouter } from 'vue-router';
-import { BookOpen, CalendarDays, ChevronDown, CircleAlert, Hash, Lock, Mail, UserRound } from '@lucide/vue';
+import { BookOpen, CalendarDays, ChevronDown, CircleAlert, Hash, Lock, Mail, School, UserRound } from '@lucide/vue';
 import BrandLogo from '../../../shared/components/core/BrandLogo.vue';
 import { useAuthStore } from '../../../stores/authStore';
 import { useToastStore } from '../../../stores/toastStore';
 import { courseService } from '../../../services/courseService';
+import { universityService } from '../../../services/universityService';
 
 const router = useRouter();
 const auth = useAuthStore();
 const toasts = useToastStore();
 const loading = ref(false);
 const coursesLoading = ref(false);
+const universitiesLoading = ref(false);
 const error = ref('');
+const universities = ref([]);
 const courses = ref([]);
 const courseSearch = ref('');
 const isDropdownOpen = ref(false);
@@ -179,13 +206,14 @@ const form = reactive({
   name: '',
   regNumber: '',
   email: '',
+  universityId: '',
   courseId: '',
   year: '',
   password: '',
 });
 
 const isComplete = computed(() => (
-  form.name && form.regNumber && form.email && form.courseId && form.year && form.password
+  form.name && form.regNumber && form.email && form.universityId && form.courseId && form.year && form.password
 ));
 
 const filteredCourses = computed(() => {
@@ -199,7 +227,7 @@ const filteredCourses = computed(() => {
 });
 
 const openDropdown = () => {
-  if (!coursesLoading.value && courses.value.length > 0) {
+  if (form.universityId && !coursesLoading.value && courses.value.length > 0) {
     isDropdownOpen.value = true;
   }
 };
@@ -229,16 +257,39 @@ const handleClickOutside = (event) => {
   }
 };
 
+const fetchUniversities = async () => {
+  universitiesLoading.value = true;
+  try {
+    universities.value = await universityService.listPublic();
+  } catch {
+    error.value = 'Universities could not be loaded.';
+  } finally {
+    universitiesLoading.value = false;
+  }
+};
+
 const fetchCourses = async () => {
+  if (!form.universityId) {
+    courses.value = [];
+    return;
+  }
   coursesLoading.value = true;
   try {
-    const response = await courseService.list();
+    const response = await courseService.list('', false, form.universityId);
     courses.value = response.courses || [];
   } catch {
     error.value = 'Courses could not be loaded.';
   } finally {
     coursesLoading.value = false;
   }
+};
+
+const onUniversityChange = () => {
+  // Reset course selection whenever the university changes.
+  form.courseId = '';
+  courseSearch.value = '';
+  isDropdownOpen.value = false;
+  fetchCourses();
 };
 
 const handleRegister = async () => {
@@ -259,7 +310,7 @@ const handleRegister = async () => {
 };
 
 onMounted(() => {
-  fetchCourses();
+  fetchUniversities();
   document.addEventListener('click', handleClickOutside);
 });
 

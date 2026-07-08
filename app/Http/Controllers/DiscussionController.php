@@ -10,6 +10,7 @@ use App\Models\AcademicResource;
 use App\Models\User;
 use App\Services\GroupAccess;
 use App\Services\NotificationService;
+use App\Services\Tenancy;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -21,11 +22,14 @@ class DiscussionController extends Controller
     {
         $groupId = $request->query('groupId');
 
+        $user = $request->user();
+
         $posts = DiscussionPost::query()
             ->with(['author', 'comments.author'])
             ->when($groupId, fn ($query) => $query->where('academic_group_id', $groupId))
-            ->when($request->user()?->role !== 'Admin', function ($query) use ($request, $groupId) {
-                $memberGroupIds = $this->accessibleGroupIds($request->user());
+            ->when($user?->isAdmin(), fn ($query) => $query->visibleTo($user))
+            ->when(! $user?->isAdmin(), function ($query) use ($user, $groupId) {
+                $memberGroupIds = $this->accessibleGroupIds($user);
 
                 if ($groupId) {
                     abort_unless($memberGroupIds->contains((int) $groupId), 403);
@@ -50,11 +54,10 @@ class DiscussionController extends Controller
             'body' => ['required', 'string', 'max:5000'],
         ]);
 
-        $this->authorizeGroupAccess($request, (int) $attributes['groupId']);
-
-        $group = AcademicGroup::query()->findOrFail($attributes['groupId']);
+        $group = $this->authorizeGroupAccess($request, (int) $attributes['groupId']);
 
         $post = DiscussionPost::create([
+            'university_id' => $group->university_id,
             'academic_group_id' => $attributes['groupId'],
             'user_id' => $request->user()->id,
             'title' => $attributes['title'],
@@ -81,7 +84,10 @@ class DiscussionController extends Controller
             'body' => ['required', 'string', 'max:3000'],
         ]);
 
+        $this->authorizeGroupAccess($request, (int) $post->academic_group_id);
+
         $comment = DiscussionComment::create([
+            'university_id' => $post->university_id,
             'discussion_post_id' => $post->id,
             'user_id' => $request->user()->id,
             'body' => $attributes['body'],
@@ -94,11 +100,14 @@ class DiscussionController extends Controller
     {
         $groupId = $request->query('groupId');
 
+        $user = $request->user();
+
         $messages = GroupMessage::query()
             ->with(['author', 'group', 'replyTo.author'])
             ->when($groupId, fn ($query) => $query->where('academic_group_id', $groupId))
-            ->when($request->user()?->role !== 'Admin', function ($query) use ($request, $groupId) {
-                $memberGroupIds = $this->accessibleGroupIds($request->user());
+            ->when($user?->isAdmin(), fn ($query) => $query->visibleTo($user))
+            ->when(! $user?->isAdmin(), function ($query) use ($user, $groupId) {
+                $memberGroupIds = $this->accessibleGroupIds($user);
 
                 if ($groupId) {
                     abort_unless($memberGroupIds->contains((int) $groupId), 403);
@@ -130,7 +139,7 @@ class DiscussionController extends Controller
             'A message or attachment is required.',
         );
 
-        $this->authorizeGroupAccess($request, (int) $attributes['groupId']);
+        $group = $this->authorizeGroupAccess($request, (int) $attributes['groupId']);
 
         if (! empty($attributes['replyToId'])) {
             abort_unless(
@@ -144,6 +153,7 @@ class DiscussionController extends Controller
         }
 
         $message = GroupMessage::create([
+            'university_id' => $group->university_id,
             'academic_group_id' => $attributes['groupId'],
             'user_id' => $request->user()->id,
             'reply_to_id' => $attributes['replyToId'] ?? null,
@@ -153,13 +163,21 @@ class DiscussionController extends Controller
 
         if (! empty($attributes['attachment'])) {
             if (! empty($attributes['attachment']['resourceId'])) {
+                // Media shared directly into a group chat (voice notes, photos,
+                // files) is immediately visible to everyone in that group, so it
+                // is auto-approved and stamped with the group's university.
                 AcademicResource::query()
                     ->whereKey($attributes['attachment']['resourceId'])
                     ->where('user_id', $request->user()->id)
                     ->where('academic_group_id', $attributes['groupId'])
-                    ->update(['group_message_id' => $message->id]);
+                    ->update([
+                        'group_message_id' => $message->id,
+                        'university_id' => $group->university_id,
+                        'status' => 'approved',
+                    ]);
             } else {
                 AcademicResource::query()->create([
+                    'university_id' => $group->university_id,
                     'academic_group_id' => $attributes['groupId'],
                     'user_id' => $request->user()->id,
                     'group_message_id' => $message->id,
@@ -171,6 +189,8 @@ class DiscussionController extends Controller
                     'status' => 'approved',
                 ]);
             }
+
+            $message->refresh()->load(['author', 'group', 'replyTo.author']);
         }
 
         return response()->json(['message' => $this->messagePayload($message)], 201);
@@ -242,7 +262,12 @@ class DiscussionController extends Controller
 
     public function destroyMessage(Request $request, GroupMessage $message): JsonResponse
     {
-        abort_unless($request->user()?->role === 'Admin' || $message->user_id === $request->user()?->id, 403);
+        $user = $request->user();
+        $isOwner = $message->user_id === $user?->id;
+        $isManagingAdmin = $user?->isSuperAdmin()
+            || ($user?->isUniversityAdmin() && (int) $message->university_id === (int) $user->university_id);
+
+        abort_unless($isOwner || $isManagingAdmin, 403);
 
         AcademicResource::query()
             ->where('group_message_id', $message->id)
@@ -320,6 +345,8 @@ class DiscussionController extends Controller
         }
 
         if ($resource?->url) {
+            $mediaKind = $attachment['mediaKind'] ?? $this->mediaKindFromType($resource->type);
+
             return [
                 'id' => $resource->id,
                 'resourceId' => $resource->id,
@@ -329,7 +356,10 @@ class DiscussionController extends Controller
                 'url' => $resource->url,
                 'viewUrl' => "/api/resources/{$resource->id}/file",
                 'downloadUrl' => "/api/resources/{$resource->id}/download",
-                'mediaKind' => $attachment['mediaKind'] ?? $this->mediaKindFromType($resource->type),
+                'mediaKind' => $mediaKind,
+                'mime' => $attachment['mime'] ?? null,
+                'duration' => $attachment['duration'] ?? null,
+                'attachmentType' => $mediaKind === 'audio' ? 'voice' : $mediaKind,
             ];
         }
 
@@ -348,13 +378,20 @@ class DiscussionController extends Controller
     private function authorizeGroupAccess(Request $request, int $groupId): AcademicGroup
     {
         $group = AcademicGroup::query()->findOrFail($groupId);
+        $user = $request->user();
 
-        if ($request->user()?->role === 'Admin') {
+        if ($user?->isSuperAdmin()) {
+            return $group;
+        }
+
+        if ($user?->isUniversityAdmin()) {
+            Tenancy::authorizeUniversity($user, $group->university_id);
+
             return $group;
         }
 
         abort_unless(
-            $this->accessibleGroupIds($request->user())->contains($group->id),
+            $this->accessibleGroupIds($user)->contains($group->id),
             403,
             'You can only access conversations for groups you belong to.',
         );

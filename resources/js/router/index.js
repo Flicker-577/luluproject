@@ -49,6 +49,7 @@ const routes = [
     meta: { requiresAuth: true, requiresAdmin: true },
     children: [
       { path: '', name: 'admin.dashboard', component: () => import('../modules/admin/pages/AdminDashboardPage.vue') },
+      { path: 'universities', name: 'admin.universities', component: () => import('../modules/admin/pages/AdminUniversitiesPage.vue'), meta: { requiresSuperAdmin: true } },
       { path: 'students', name: 'admin.students', component: () => import('../modules/admin/pages/AdminStudentsPage.vue') },
       { path: 'courses', name: 'admin.courses', component: () => import('../modules/admin/pages/AdminCoursesPage.vue') },
       { path: 'groups', name: 'admin.groups', component: () => import('../modules/admin/pages/AdminGroupsPage.vue') },
@@ -79,6 +80,10 @@ router.beforeEach(async (to) => {
 
   if (to.meta.requiresAdmin && !auth.isAdmin) {
     return { name: 'dashboard' };
+  }
+
+  if (to.meta.requiresSuperAdmin && !auth.isSuperAdmin) {
+    return { name: 'admin.dashboard' };
   }
 
   if (to.meta.requiresStudent && auth.isAdmin) {

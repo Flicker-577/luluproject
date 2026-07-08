@@ -201,40 +201,30 @@
             <button type="button" class="recording-cancel" @click="cancelVoiceNote">Cancel</button>
           </div>
 
+          <div v-if="uploading" class="upload-banner">
+            <Loader :size="16" class="upload-spinner" />
+            <span>Uploading… {{ uploadProgress }}%</span>
+            <div class="upload-progress-track">
+              <div class="upload-progress-fill" :style="{ width: `${uploadProgress}%` }" />
+            </div>
+          </div>
+
           <div class="compose-actions">
             <button
               type="button"
               class="attach-btn"
               :disabled="uploading || recording"
-              title="Upload file"
+              title="Upload resource (photos, notes, files)"
               @click="upload"
             >
-              <Upload :size="18" />
-            </button>
-            <button
-              type="button"
-              class="attach-btn"
-              :disabled="uploading || recording"
-              title="Send photo"
-              @click="pickPhoto"
-            >
-              <Image :size="18" />
-            </button>
-            <button
-              type="button"
-              class="attach-btn"
-              :disabled="uploading || recording"
-              title="Upload audio file"
-              @click="pickAudioFile"
-            >
-              <FileAudio :size="18" />
+              <Paperclip :size="18" />
             </button>
             <button
               type="button"
               class="attach-btn"
               :class="{ recording: recording }"
               :disabled="uploading"
-              :title="recording ? 'Recording…' : 'Record voice note'"
+              :title="recording ? 'Recording…' : 'Record voice message'"
               @click="toggleVoiceNote"
             >
               <Mic :size="18" />
@@ -361,20 +351,6 @@
       accept=".pdf,.doc,.docx,.ppt,.pptx,.xls,.xlsx,.csv,image/*,audio/*,.webm,.mp3,.wav,.ogg,.m4a,.aac"
       @change="onFileSelected"
     />
-    <input
-      ref="photoInput"
-      type="file"
-      class="sr-only"
-      accept="image/*"
-      @change="onPhotoSelected"
-    />
-    <input
-      ref="audioInput"
-      type="file"
-      class="sr-only"
-      accept="audio/*,.webm,.mp3,.wav,.ogg,.m4a,.aac"
-      @change="onAudioFileSelected"
-    />
   </div>
 </template>
 
@@ -403,8 +379,9 @@ import {
   Search,
   Image,
   Mic,
-  FileAudio,
+  Paperclip,
   Megaphone,
+  Loader,
 } from '@lucide/vue';
 import AuthenticatedAudio from '../../../shared/components/media/AuthenticatedAudio.vue';
 import BaseAvatar from '../../../shared/components/core/BaseAvatar.vue';
@@ -443,10 +420,9 @@ const resourceSearch = ref('');
 const replyingTo = ref(null);
 const messagesContainer = ref(null);
 const fileInput = ref(null);
-const photoInput = ref(null);
-const audioInput = ref(null);
 const sending = ref(false);
 const uploading = ref(false);
+const uploadProgress = ref(0);
 const recording = ref(false);
 const recordingSeconds = ref(0);
 const refreshTimer = ref(null);
@@ -704,14 +680,17 @@ const isMediaOnlyMessage = (message) => {
   return false;
 };
 
-const shareMediaFile = async (file, body, mediaKind) => {
+const shareMediaFile = async (file, body, mediaKind, meta = {}) => {
   uploading.value = true;
+  uploadProgress.value = 0;
   try {
     const groupId = Number(props.id);
     const resource = await resources.createResource({
       groupId,
       name: file.name,
       file,
+    }, (percent) => {
+      uploadProgress.value = percent;
     });
 
     await discussions.sendMessage(groupId, body, {
@@ -722,6 +701,9 @@ const shareMediaFile = async (file, body, mediaKind) => {
         size: resource.size,
         url: resource.url,
         mediaKind,
+        mime: meta.mime ?? file.type ?? null,
+        duration: meta.duration ?? null,
+        attachmentType: mediaKind === 'audio' ? 'voice' : mediaKind,
       },
     });
 
@@ -730,11 +712,12 @@ const shareMediaFile = async (file, body, mediaKind) => {
       discussions.fetchMessages(groupId),
     ]);
     await scrollToBottom();
-    toasts.push(mediaKind === 'photo' ? 'Photo shared with the group.' : mediaKind === 'audio' ? 'Audio shared with the group.' : `Resource "${resource.name}" shared.`);
+    toasts.push(mediaKind === 'photo' ? 'Photo shared with the group.' : mediaKind === 'audio' ? 'Voice note shared with the group.' : `Resource "${resource.name}" shared.`);
   } catch (err) {
     throw err;
   } finally {
     uploading.value = false;
+    uploadProgress.value = 0;
   }
 };
 
@@ -766,26 +749,6 @@ const uploadResourceFileOnly = async (file) => {
   }
 };
 
-const pickPhoto = () => {
-  photoInput.value?.click();
-};
-
-const pickAudioFile = () => {
-  audioInput.value?.click();
-};
-
-const onAudioFileSelected = async (event) => {
-  const [file] = event.target.files || [];
-  event.target.value = '';
-  if (!file) return;
-
-  try {
-    await shareMediaFile(file, 'Shared audio', 'audio');
-  } catch (err) {
-    toasts.push(err.message || 'Audio could not be uploaded.');
-  }
-};
-
 const onFileSelected = async (event) => {
   const [file] = event.target.files || [];
   event.target.value = '';
@@ -801,18 +764,6 @@ const onFileSelected = async (event) => {
     await shareMediaFile(file, mediaMessageBody(file, mediaKind), mediaKind);
   } catch (err) {
     toasts.push(err.message || 'Resource could not be uploaded.');
-  }
-};
-
-const onPhotoSelected = async (event) => {
-  const [file] = event.target.files || [];
-  event.target.value = '';
-  if (!file) return;
-
-  try {
-    await shareMediaFile(file, 'Shared a photo', 'photo');
-  } catch (err) {
-    toasts.push(err.message || 'Photo could not be uploaded.');
   }
 };
 
@@ -847,7 +798,10 @@ const sendRecordedVoiceNote = async (result) => {
     }
 
     const file = blobToVoiceFile(result.blob, result.mimeType);
-    await shareMediaFile(file, 'Shared audio', 'audio');
+    await shareMediaFile(file, 'Shared audio', 'audio', {
+      mime: result.mimeType,
+      duration: result.duration ?? null,
+    });
   } catch (err) {
     toasts.push(err.message || 'Voice note could not be sent.');
   } finally {
@@ -1451,6 +1405,41 @@ onBeforeUnmount(() => {
 
 .recording-cancel {
   color: var(--muted-color);
+}
+
+.upload-banner {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  padding: 0.65rem 1rem;
+  background: var(--primary-soft);
+  border-top: 1px solid var(--border-color);
+  font-size: 0.85rem;
+}
+
+.upload-spinner {
+  animation: spin 0.9s linear infinite;
+  color: var(--primary-color);
+}
+
+.upload-progress-track {
+  flex: 1;
+  height: 6px;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.08);
+  overflow: hidden;
+}
+
+.upload-progress-fill {
+  height: 100%;
+  background: var(--primary-color);
+  border-radius: 999px;
+  transition: width 0.2s ease;
+}
+
+@keyframes spin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
 }
 
 .attachment-photo {

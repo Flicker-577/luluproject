@@ -14,7 +14,7 @@ use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Notifications\Notifiable;
 use Laravel\Sanctum\HasApiTokens;
 
-#[Fillable(['name', 'email', 'password', 'course_id', 'reg_number', 'course', 'year', 'class_group', 'role', 'access_status', 'avatar', 'bio'])]
+#[Fillable(['name', 'email', 'password', 'university_id', 'course_id', 'reg_number', 'course', 'year', 'class_group', 'role', 'access_status', 'avatar', 'bio'])]
 #[Hidden(['password', 'remember_token'])]
 class User extends Authenticatable
 {
@@ -32,6 +32,34 @@ class User extends Authenticatable
             'email_verified_at' => 'datetime',
             'password' => 'hashed',
         ];
+    }
+
+    public function isSuperAdmin(): bool
+    {
+        return $this->role === 'Super Admin';
+    }
+
+    public function isUniversityAdmin(): bool
+    {
+        return $this->role === 'Admin';
+    }
+
+    /**
+     * True for both Super Admins and University Admins.
+     */
+    public function isAdmin(): bool
+    {
+        return in_array($this->role, ['Admin', 'Super Admin'], true);
+    }
+
+    public function isStudent(): bool
+    {
+        return $this->role === 'Student';
+    }
+
+    public function university(): BelongsTo
+    {
+        return $this->belongsTo(University::class);
     }
 
     public function courseRecord(): BelongsTo

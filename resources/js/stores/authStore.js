@@ -5,9 +5,14 @@ export const useAuthStore = defineStore('auth', {
   state: () => ({ user: null, initialized: false, loading: false }),
   getters: {
     isAuthenticated: (state) => Boolean(state.user),
-    isAdmin: (state) => state.user?.role === 'Admin',
-    isStudent: (state) => state.user?.role !== 'Admin',
-    dashboardPath: (state) => (state.user?.role === 'Admin' ? '/admin' : '/dashboard'),
+    isSuperAdmin: (state) => state.user?.role === 'Super Admin',
+    isAdmin: (state) => state.user?.role === 'Admin' || state.user?.role === 'Super Admin',
+    isStudent: (state) => Boolean(state.user) && state.user?.role !== 'Admin' && state.user?.role !== 'Super Admin',
+    universityId: (state) => state.user?.universityId ?? null,
+    universityName: (state) => state.user?.universityName ?? null,
+    dashboardPath: (state) => (
+      state.user?.role === 'Admin' || state.user?.role === 'Super Admin' ? '/admin' : '/dashboard'
+    ),
   },
   actions: {
     async restoreSession() {

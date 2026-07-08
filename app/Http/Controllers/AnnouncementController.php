@@ -6,6 +6,7 @@ use App\Models\AcademicGroup;
 use App\Models\Announcement;
 use App\Services\GroupAccess;
 use App\Services\NotificationService;
+use App\Services\Tenancy;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
@@ -31,7 +32,8 @@ class AnnouncementController extends Controller
 
     public function store(Request $request): JsonResponse
     {
-        abort_unless($request->user()?->role === 'Admin', 403);
+        $user = $request->user();
+        abort_unless($user?->isAdmin(), 403);
 
         $attributes = $request->validate([
             'groupId' => ['required', 'integer', 'exists:academic_groups,id'],
@@ -41,8 +43,10 @@ class AnnouncementController extends Controller
         ]);
 
         $group = AcademicGroup::query()->findOrFail($attributes['groupId']);
+        Tenancy::authorizeUniversity($user, $group->university_id);
 
         $announcement = Announcement::query()->create([
+            'university_id' => $group->university_id,
             'academic_group_id' => $group->id,
             'user_id' => $request->user()->id,
             'title' => $attributes['title'],
@@ -64,7 +68,9 @@ class AnnouncementController extends Controller
 
     public function destroy(Request $request, Announcement $announcement): JsonResponse
     {
-        abort_unless($request->user()?->role === 'Admin', 403);
+        $user = $request->user();
+        abort_unless($user?->isAdmin(), 403);
+        Tenancy::authorizeUniversity($user, $announcement->university_id);
 
         $announcement->delete();
 
@@ -89,12 +95,21 @@ class AnnouncementController extends Controller
 
     private function authorizeGroupAccess(Request $request, int $groupId): void
     {
-        if ($request->user()?->role === 'Admin') {
+        $user = $request->user();
+
+        if ($user?->isSuperAdmin()) {
+            return;
+        }
+
+        if ($user?->isUniversityAdmin()) {
+            $group = AcademicGroup::query()->findOrFail($groupId);
+            Tenancy::authorizeUniversity($user, $group->university_id);
+
             return;
         }
 
         abort_unless(
-            GroupAccess::accessibleGroupIds($request->user())->contains($groupId),
+            GroupAccess::accessibleGroupIds($user)->contains($groupId),
             403,
         );
     }

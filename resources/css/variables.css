@@ -1,0 +1,70 @@
+:root {
+  --primary-color: #0d9488;
+  --primary-light: #64f6b9;
+  --primary-dark: #0f766e;
+  --primary-soft: #e3fdee;
+
+  --secondary-color: #f59e0b;
+  --secondary-light: #fbbf24;
+  --secondary-dark: #b45309;
+
+  --success-color: #087a38;
+  --success-light: #28ac54;
+  --success-dark: #074126;
+
+  --danger-color: #e53935;
+  --danger-light: #ef9a9a;
+  --danger-dark: #c62828;
+
+  --light-color: #f8fafc;
+  --dark-color: #1e293b;
+  --gray-color: #64748b;
+  --gray-light: #e2e8f0;
+  --gray-dark: #475569;
+  --white-color: #ffffff;
+  --black-color: #0f172a;
+
+  --background-color: var(--light-color);
+  --card-color: var(--white-color);
+  --text-color: var(--black-color);
+  --muted-color: var(--gray-color);
+  --border-color: var(--gray-light);
+  --soft-color: var(--primary-soft);
+  --surface-color: #f1f5f9;
+  --chat-peer-color: var(--secondary-soft);
+  --chat-self-color: var(--primary-soft);
+  --primary-contrast-color: var(--white-color);
+
+  --gradient-primary: linear-gradient(135deg, var(--primary-color), var(--primary-dark));
+  --gradient-secondary: linear-gradient(135deg, var(--secondary-color), var(--secondary-dark));
+  --gradient-success: linear-gradient(135deg, var(--success-color), var(--success-dark));
+  --gradient-warning: linear-gradient(135deg, var(--warning-color), var(--warning-dark));
+  --gradient-danger: linear-gradient(135deg, var(--danger-color), var(--danger-dark));
+  --gradient-none: linear-gradient(180deg, #73d178, #c3fadf, #faf3f4);
+
+  --font-family: "Segoe UI", Tahoma, Geneva, Verdana, sans-serif;
+  --font-size-xs: 0.75rem;
+  --font-size-sm: 0.875rem;
+  --font-size-base: 1rem;
+  --font-size-lg: 1.125rem;
+  --font-size-xl: 1.25rem;
+  --font-size-2xl: 1.5rem;
+
+  --spacing-xs: 0.25rem;
+  --spacing-sm: 0.5rem;
+  --spacing-md: 1rem;
+  --spacing-lg: 1.5rem;
+  --spacing-xl: 2rem;
+
+  --border-radius-sm: 0.25rem;
+  --border-radius-md: 0.5rem;
+  --border-radius-lg: 0.75rem;
+  --border-radius-xl: 1rem;
+  --radius-sm: var(--border-radius-sm);
+  --radius-md: var(--border-radius-md);
+  --radius-lg: var(--border-radius-lg);
+
+  --shadow-sm: 0 1px 3px color-mix(in srgb, var(--dark-color) 12%, transparent), 0 1px 2px color-mix(in srgb, var(--dark-color) 24%, transparent);
+  --shadow-md: 0 4px 6px color-mix(in srgb, var(--dark-color) 10%, transparent), 0 1px 3px color-mix(in srgb, var(--dark-color) 8%, transparent);
+  --shadow-lg: 0 10px 25px color-mix(in srgb, var(--dark-color) 10%, transparent), 0 5px 10px color-mix(in srgb, var(--dark-color) 5%, transparent);
+}

@@ -11,11 +11,13 @@ use App\Http\Controllers\ReportController;
 use App\Http\Controllers\ResourceController;
 use App\Http\Controllers\SearchController;
 use App\Http\Controllers\StudentController;
+use App\Http\Controllers\UniversityController;
 use Illuminate\Support\Facades\Route;
 
 Route::post('/register', [AuthController::class, 'register'])->middleware('guest');
 Route::post('/login', [AuthController::class, 'login'])->middleware('guest');
 Route::get('/courses', [CourseController::class, 'index']);
+Route::get('/universities', [UniversityController::class, 'publicIndex']);
 
 Route::middleware('auth:sanctum')->group(function () {
     Route::get('/user', [AuthController::class, 'user']);
@@ -63,4 +65,14 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::delete('/admin/communities/{community}/groups/{classGroup}', [CommunityController::class, 'unassignGroup']);
     Route::get('/admin/students', [StudentController::class, 'index']);
     Route::put('/admin/students/{student}', [StudentController::class, 'update']);
+
+    // Platform-wide university management (Super Admin only).
+    Route::middleware('super.admin')->group(function () {
+        Route::get('/admin/universities', [UniversityController::class, 'index']);
+        Route::post('/admin/universities', [UniversityController::class, 'store']);
+        Route::put('/admin/universities/{university}', [UniversityController::class, 'update']);
+        Route::delete('/admin/universities/{university}', [UniversityController::class, 'destroy']);
+        Route::get('/admin/university-admins', [UniversityController::class, 'admins']);
+        Route::post('/admin/universities/{university}/admins', [UniversityController::class, 'storeAdmin']);
+    });
 });

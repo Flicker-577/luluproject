@@ -2,13 +2,16 @@
 
 namespace App\Models;
 
+use App\Models\Concerns\BelongsToUniversity;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
-#[Fillable(['academic_group_id', 'user_id', 'reply_to_id', 'body', 'attachment'])]
+#[Fillable(['university_id', 'academic_group_id', 'user_id', 'reply_to_id', 'body', 'attachment'])]
 class GroupMessage extends Model
 {
+    use BelongsToUniversity;
+
     protected function casts(): array
     {
         return ['attachment' => 'array'];

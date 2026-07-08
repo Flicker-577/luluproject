@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\University;
 use App\Models\User;
 use App\Models\Course;
 use App\Models\AcademicGroup;
@@ -18,19 +19,38 @@ class AuthController extends Controller
     {
         $attributes = $request->validate([
             'name' => ['required', 'string', 'max:255'],
-            'regNumber' => ['required', 'string', 'max:50', 'unique:users,reg_number'],
+            'universityId' => ['required', 'integer', 'exists:universities,id'],
+            'regNumber' => [
+                'required',
+                'string',
+                'max:50',
+                Rule::unique('users', 'reg_number')->where(
+                    fn ($query) => $query->where('university_id', $request->input('universityId')),
+                ),
+            ],
             'email' => ['required', 'string', 'lowercase', 'email', 'max:255', 'unique:users,email'],
             'courseId' => ['required', 'integer', 'exists:courses,id'],
             'year' => ['required', 'string', 'max:50'],
             'password' => ['required', Password::min(8)],
         ]);
 
+        $university = University::query()->findOrFail($attributes['universityId']);
+
+        abort_unless($university->status === 'Active', 422, 'This university is not currently accepting registrations.');
+
         $course = Course::query()->findOrFail($attributes['courseId']);
+
+        abort_unless(
+            (int) $course->university_id === (int) $university->id,
+            422,
+            'The selected course does not belong to the chosen university.',
+        );
 
         abort_unless($course->is_active, 422, 'Registration is only available for active courses.');
 
         $user = User::create([
             'name' => $attributes['name'],
+            'university_id' => $university->id,
             'reg_number' => $attributes['regNumber'],
             'email' => $attributes['email'],
             'course_id' => $course->id,
@@ -143,6 +163,8 @@ class AuthController extends Controller
 
     private function userPayload(User $user): array
     {
+        $user->loadMissing('university');
+
         return [
             'id' => $user->id,
             'name' => $user->name,
@@ -156,16 +178,19 @@ class AuthController extends Controller
             'year' => $user->year,
             'accessStatus' => $user->access_status ?? 'Active',
             'bio' => $user->bio,
+            'universityId' => $user->university_id,
+            'universityName' => $user->university?->name,
+            'isSuperAdmin' => $user->isSuperAdmin(),
         ];
     }
 
     private function dashboardFor(User $user, Request $request): string
     {
         if ($request->is('backend/*')) {
-            return $user->role === 'Admin' ? '/backend/admin/dashboard' : '/backend/student/dashboard';
+            return $user->isAdmin() ? '/backend/admin/dashboard' : '/backend/student/dashboard';
         }
 
-        return $user->role === 'Admin' ? '/admin' : '/dashboard';
+        return $user->isAdmin() ? '/admin' : '/dashboard';
     }
 
     private function ensureCourseGroup(Course $course): AcademicGroup
@@ -173,6 +198,7 @@ class AuthController extends Controller
         return AcademicGroup::query()->updateOrCreate(
             ['course_id' => $course->id],
             [
+                'university_id' => $course->university_id,
                 'name' => "{$course->name} Academic Group",
                 'code' => "{$course->code}-GROUP",
                 'description' => "Auto-created academic group for {$course->name}.",

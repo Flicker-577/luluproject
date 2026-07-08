@@ -17,6 +17,7 @@ class NotificationService
         ?int $groupId = null,
     ): void {
         Notification::query()->create([
+            'university_id' => $user->university_id,
             'user_id' => $user->id,
             'type' => $type,
             'title' => $title,

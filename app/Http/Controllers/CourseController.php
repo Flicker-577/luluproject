@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Models\Course;
 use App\Models\AcademicGroup;
+use App\Services\Tenancy;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -14,11 +15,16 @@ class CourseController extends Controller
     public function index(Request $request): JsonResponse
     {
         $search = trim((string) $request->query('search'));
-        $adminView = $request->query('admin') && $request->user()?->role === 'Admin';
+        $user = $request->user();
+        $adminView = $request->query('admin') && $user?->isAdmin();
+        $universityFilter = $request->query('university');
 
         $courses = Course::query()
+            // Public/registration listing can be filtered to one university.
+            ->when($universityFilter, fn ($query) => $query->where('university_id', (int) $universityFilter))
+            // Admin views are scoped to the admin's own university (super admin sees all).
+            ->when($adminView, fn ($query) => $query->visibleTo($user)->with(['academicGroup', 'university']))
             ->when(!$adminView, fn ($query) => $query->where('is_active', true))
-            ->when($adminView, fn ($query) => $query->with('academicGroup'))
             ->when($search, function ($query) use ($search) {
                 $query->where(function ($query) use ($search) {
                     $query->where('name', 'like', "%{$search}%")
@@ -27,7 +33,7 @@ class CourseController extends Controller
                 });
             })
             ->orderBy('name')
-            ->limit(25)
+            ->limit(50)
             ->get()
             ->map(fn (Course $course) => $this->coursePayload($course, $adminView));
 
@@ -36,18 +42,29 @@ class CourseController extends Controller
 
     public function store(Request $request): JsonResponse
     {
-        abort_unless($request->user()?->role === 'Admin', 403);
+        $user = $request->user();
+        abort_unless($user?->isAdmin(), 403);
 
         $attributes = $request->validate([
-            'code' => ['required', 'string', 'max:30', 'unique:courses,code'],
+            'universityId' => ['nullable', 'integer', 'exists:universities,id'],
+            'code' => ['required', 'string', 'max:30'],
             'name' => ['required', 'string', 'max:255'],
             'department' => ['required', 'string', 'max:255'],
             'level' => ['required', Rule::in(['Certificate', 'Diploma', 'Bachelor', 'Masters', 'PhD'])],
             'isActive' => ['sometimes', 'boolean'],
         ]);
 
-        $course = DB::transaction(function () use ($attributes) {
+        $universityId = Tenancy::resolveWritableUniversityId($user, $attributes['universityId'] ?? null);
+
+        $request->validate([
+            'code' => [
+                Rule::unique('courses', 'code')->where(fn ($query) => $query->where('university_id', $universityId)),
+            ],
+        ]);
+
+        $course = DB::transaction(function () use ($attributes, $universityId) {
             $course = Course::create([
+                'university_id' => $universityId,
                 'code' => strtoupper($attributes['code']),
                 'name' => $attributes['name'],
                 'department' => $attributes['department'],
@@ -70,10 +87,19 @@ class CourseController extends Controller
 
     public function update(Request $request, Course $course): JsonResponse
     {
-        abort_unless($request->user()?->role === 'Admin', 403);
+        $user = $request->user();
+        abort_unless($user?->isAdmin(), 403);
+        Tenancy::authorizeUniversity($user, $course->university_id);
 
         $attributes = $request->validate([
-            'code' => ['required', 'string', 'max:30', Rule::unique('courses', 'code')->ignore($course->id)],
+            'code' => [
+                'required',
+                'string',
+                'max:30',
+                Rule::unique('courses', 'code')
+                    ->where(fn ($query) => $query->where('university_id', $course->university_id))
+                    ->ignore($course->id),
+            ],
             'name' => ['required', 'string', 'max:255'],
             'department' => ['required', 'string', 'max:255'],
             'level' => ['required', Rule::in(['Certificate', 'Diploma', 'Bachelor', 'Masters', 'PhD'])],
@@ -101,7 +127,9 @@ class CourseController extends Controller
 
     public function destroy(Request $request, Course $course): JsonResponse
     {
-        abort_unless($request->user()?->role === 'Admin', 403);
+        $user = $request->user();
+        abort_unless($user?->isAdmin(), 403);
+        Tenancy::authorizeUniversity($user, $course->university_id);
 
         DB::transaction(function () use ($course) {
             $course->academicGroup?->members()->detach();
@@ -121,6 +149,8 @@ class CourseController extends Controller
             'department' => $course->department,
             'level' => $course->level,
             'isActive' => $course->is_active,
+            'universityId' => $course->university_id,
+            'universityName' => $course->relationLoaded('university') ? $course->university?->name : null,
         ];
 
         if ($includeGroup) {
@@ -135,6 +165,7 @@ class CourseController extends Controller
         $group = AcademicGroup::query()->updateOrCreate(
             ['course_id' => $course->id],
             [
+                'university_id' => $course->university_id,
                 'name' => "{$course->name} Academic Group",
                 'code' => "{$course->code}-GROUP",
                 'description' => "Auto-created academic group for {$course->name}.",

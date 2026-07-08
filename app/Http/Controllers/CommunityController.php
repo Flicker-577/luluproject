@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Models\AcademicGroup;
 use App\Models\User;
 use App\Services\GroupAccess;
+use App\Services\Tenancy;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Str;
@@ -14,13 +15,16 @@ class CommunityController extends Controller
 {
     public function index(Request $request): JsonResponse
     {
+        $user = $request->user();
+
         $query = AcademicGroup::query()
             ->communities()
             ->with(['creator', 'linkedClassGroups.course', 'activeMembers.courseRecord'])
             ->orderBy('name');
 
-        if ($request->user()?->role !== 'Admin') {
-            $user = $request->user();
+        if ($user?->isAdmin()) {
+            $query->visibleTo($user);
+        } else {
             $query->whereHas('members', function ($memberQuery) use ($user) {
                 $memberQuery->whereKey($user->id)
                     ->whereNull('academic_group_user.left_at');
@@ -35,20 +39,30 @@ class CommunityController extends Controller
 
     public function store(Request $request): JsonResponse
     {
-        abort_unless($request->user()?->role === 'Admin', 403);
+        $user = $request->user();
+        abort_unless($user?->isAdmin(), 403);
 
         $attributes = $request->validate([
+            'universityId' => ['nullable', 'integer', 'exists:universities,id'],
             'name' => ['required', 'string', 'max:255'],
-            'code' => ['nullable', 'string', 'max:50', Rule::unique('academic_groups', 'code')],
+            'code' => ['nullable', 'string', 'max:50'],
             'description' => ['nullable', 'string', 'max:1000'],
             'accent' => ['nullable', 'string', 'max:30'],
         ]);
 
+        $universityId = Tenancy::resolveWritableUniversityId($user, $attributes['universityId'] ?? null);
         $code = strtoupper($attributes['code'] ?? 'COMM-'.Str::upper(Str::random(6)));
 
+        $request->validate([
+            'code' => [
+                Rule::unique('academic_groups', 'code')->where(fn ($query) => $query->where('university_id', $universityId)),
+            ],
+        ], [], ['code' => 'community code']);
+
         $community = AcademicGroup::query()->create([
+            'university_id' => $universityId,
             'course_id' => null,
-            'created_by' => $request->user()->id,
+            'created_by' => $user->id,
             'name' => $attributes['name'],
             'code' => $code,
             'description' => $attributes['description'] ?? null,
@@ -57,17 +71,26 @@ class CommunityController extends Controller
             'accent' => $attributes['accent'] ?? 'secondary',
         ])->load(['creator', 'linkedClassGroups.course', 'activeMembers.courseRecord']);
 
-        return response()->json(['community' => $this->communityPayload($community, $request->user())], 201);
+        return response()->json(['community' => $this->communityPayload($community, $user)], 201);
     }
 
     public function update(Request $request, AcademicGroup $community): JsonResponse
     {
-        abort_unless($request->user()?->role === 'Admin', 403);
+        $user = $request->user();
+        abort_unless($user?->isAdmin(), 403);
         abort_unless($community->type === 'community', 404);
+        Tenancy::authorizeUniversity($user, $community->university_id);
 
         $attributes = $request->validate([
             'name' => ['required', 'string', 'max:255'],
-            'code' => ['required', 'string', 'max:50', Rule::unique('academic_groups', 'code')->ignore($community->id)],
+            'code' => [
+                'required',
+                'string',
+                'max:50',
+                Rule::unique('academic_groups', 'code')
+                    ->where(fn ($query) => $query->where('university_id', $community->university_id))
+                    ->ignore($community->id),
+            ],
             'description' => ['nullable', 'string', 'max:1000'],
             'accent' => ['nullable', 'string', 'max:30'],
         ]);
@@ -86,8 +109,10 @@ class CommunityController extends Controller
 
     public function destroy(Request $request, AcademicGroup $community): JsonResponse
     {
-        abort_unless($request->user()?->role === 'Admin', 403);
+        $user = $request->user();
+        abort_unless($user?->isAdmin(), 403);
         abort_unless($community->type === 'community', 404);
+        Tenancy::authorizeUniversity($user, $community->university_id);
 
         $community->delete();
 
@@ -96,8 +121,10 @@ class CommunityController extends Controller
 
     public function assignGroup(Request $request, AcademicGroup $community): JsonResponse
     {
-        abort_unless($request->user()?->role === 'Admin', 403);
+        $user = $request->user();
+        abort_unless($user?->isAdmin(), 403);
         abort_unless($community->type === 'community', 404);
+        Tenancy::authorizeUniversity($user, $community->university_id);
 
         $attributes = $request->validate([
             'groupId' => ['required', 'integer', 'exists:academic_groups,id'],
@@ -107,6 +134,13 @@ class CommunityController extends Controller
             ->classGroups()
             ->with('members')
             ->findOrFail($attributes['groupId']);
+
+        // A community can only contain class groups from its own university.
+        abort_unless(
+            (int) $classGroup->university_id === (int) $community->university_id,
+            422,
+            'You can only assign class groups from the same university.',
+        );
 
         $community->linkedClassGroups()->syncWithoutDetaching([$classGroup->id]);
         GroupAccess::syncCommunityMembersFromClassGroup($community, $classGroup);
@@ -121,9 +155,11 @@ class CommunityController extends Controller
 
     public function unassignGroup(Request $request, AcademicGroup $community, AcademicGroup $classGroup): JsonResponse
     {
-        abort_unless($request->user()?->role === 'Admin', 403);
+        $user = $request->user();
+        abort_unless($user?->isAdmin(), 403);
         abort_unless($community->type === 'community', 404);
         abort_unless($classGroup->type === 'class', 404);
+        Tenancy::authorizeUniversity($user, $community->university_id);
 
         $community->linkedClassGroups()->detach($classGroup->id);
         $community->load(['creator', 'linkedClassGroups.course', 'activeMembers.courseRecord']);
@@ -170,6 +206,7 @@ class CommunityController extends Controller
             'code' => $community->code,
             'description' => $community->description,
             'accent' => $community->accent,
+            'universityId' => $community->university_id,
             'createdBy' => $community->created_by,
             'createdByName' => $community->creator?->name,
             'linkedGroups' => $community->linkedClassGroups->map(fn (AcademicGroup $group) => [

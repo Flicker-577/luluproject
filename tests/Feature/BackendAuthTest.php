@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Models\Course;
+use App\Models\University;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
@@ -43,10 +44,12 @@ class BackendAuthTest extends TestCase
 
     public function test_backend_register_points_student_to_backend_dashboard(): void
     {
-        $course = Course::factory()->create(['name' => 'Computer Science']);
+        $university = University::query()->create(['name' => 'Test University', 'code' => 'TST', 'status' => 'Active']);
+        $course = Course::factory()->create(['name' => 'Computer Science', 'university_id' => $university->id]);
 
         $response = $this->postJson('/backend/register', [
             'name' => 'Jane Student',
+            'universityId' => $university->id,
             'regNumber' => 'BCS-202',
             'email' => 'jane@example.com',
             'courseId' => $course->id,

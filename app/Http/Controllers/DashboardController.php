@@ -18,7 +18,7 @@ class DashboardController extends Controller
     {
         $user = $request->user();
 
-        abort_unless($user->role === 'Admin', 403);
+        abort_unless($user->isAdmin(), 403);
 
         return response()->json([
             'dashboard' => 'admin',
@@ -31,7 +31,7 @@ class DashboardController extends Controller
     {
         $user = $request->user();
 
-        abort_if($user->role === 'Admin', 403);
+        abort_if($user->isAdmin(), 403);
 
         return response()->json([
             'dashboard' => 'student',
@@ -42,7 +42,7 @@ class DashboardController extends Controller
 
     private function dashboardFor(User $user): string
     {
-        return $user->role === 'Admin' ? '/backend/admin/dashboard' : '/backend/student/dashboard';
+        return $user->isAdmin() ? '/backend/admin/dashboard' : '/backend/student/dashboard';
     }
 
     private function userPayload(User $user): array

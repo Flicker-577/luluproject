@@ -10,11 +10,13 @@ use App\Models\DiscussionComment;
 use App\Models\DiscussionPost;
 use App\Models\GroupMessage;
 use App\Models\Notification;
+use App\Models\University;
 use App\Models\User;
 use App\Services\GroupAccess;
 use Illuminate\Database\Console\Seeds\WithoutModelEvents;
 use Illuminate\Database\Seeder;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Storage;
 
 class DatabaseSeeder extends Seeder
 {
@@ -22,95 +24,126 @@ class DatabaseSeeder extends Seeder
 
     public function run(): void
     {
-        AcademicResource::query()->whereNull('url')->delete();
+        // Platform owner. Has no single university and can manage everything.
+        User::query()->updateOrCreate(
+            ['email' => 'super@admin.com'],
+            [
+                'name' => 'Platform Super Admin',
+                'university_id' => null,
+                'role' => 'Super Admin',
+                'access_status' => 'Active',
+                'avatar' => 'SA',
+                'password' => Hash::make('password'),
+            ],
+        );
 
-        $courses = [
-            ['code' => 'BCS', 'name' => 'Computer Science', 'department' => 'School of Computing', 'level' => 'Bachelor'],
-            ['code' => 'BIT', 'name' => 'Information Technology', 'department' => 'School of Computing', 'level' => 'Diploma'],
-            ['code' => 'BSE', 'name' => 'Software Engineering', 'department' => 'School of Computing', 'level' => 'Bachelor'],
-            ['code' => 'BDS', 'name' => 'Data Science', 'department' => 'School of Computing', 'level' => 'Masters'],
+        $blueprint = [
+            [
+                'code' => 'KIUT',
+                'name' => 'Kampala International University in Tanzania',
+                'domain' => 'kiut.ac.tz',
+                'admin' => ['name' => 'Asha Admin', 'email' => 'admin@kiut.ac.tz', 'avatar' => 'AA'],
+                'courses' => [
+                    ['code' => 'BCS', 'name' => 'Computer Science', 'department' => 'School of Computing', 'level' => 'Bachelor'],
+                    ['code' => 'BIT', 'name' => 'Information Technology', 'department' => 'School of Computing', 'level' => 'Diploma'],
+                ],
+                'students' => [
+                    ['Amina Yusuf', 'amina@kiut.ac.tz', 'KIUT-BCS-001', 'Year 1', 'BCS'],
+                    ['Samuel Mushi', 'samuel@kiut.ac.tz', 'KIUT-BCS-002', 'Year 2', 'BCS'],
+                    ['Brian Otieno', 'brian@kiut.ac.tz', 'KIUT-BIT-001', 'Year 1', 'BIT'],
+                    ['Diana Wambura', 'diana@kiut.ac.tz', 'KIUT-BIT-002', 'Year 3', 'BIT'],
+                ],
+            ],
+            [
+                'code' => 'UDSM',
+                'name' => 'University of Dar es Salaam',
+                'domain' => 'udsm.ac.tz',
+                'admin' => ['name' => 'Baraka Admin', 'email' => 'admin@udsm.ac.tz', 'avatar' => 'BA'],
+                'courses' => [
+                    // Same course code (BCS) as KIUT on purpose, to prove per-university uniqueness.
+                    ['code' => 'BCS', 'name' => 'Computer Science', 'department' => 'College of ICT', 'level' => 'Bachelor'],
+                    ['code' => 'BSE', 'name' => 'Software Engineering', 'department' => 'College of ICT', 'level' => 'Bachelor'],
+                ],
+                'students' => [
+                    ['Kevin Mwak. Juma', 'kevin@udsm.ac.tz', 'UDSM-BCS-001', 'Year 1', 'BCS'],
+                    ['Hawa Chande', 'hawa@udsm.ac.tz', 'UDSM-BCS-002', 'Year 2', 'BCS'],
+                    ['Ian Massawe', 'ian@udsm.ac.tz', 'UDSM-BSE-001', 'Year 1', 'BSE'],
+                    ['Joyce Wanjiru', 'joyce@udsm.ac.tz', 'UDSM-BSE-002', 'Year 4', 'BSE'],
+                ],
+            ],
         ];
 
-        foreach ($courses as $course) {
+        foreach ($blueprint as $data) {
+            $this->seedUniversity($data);
+        }
+    }
+
+    private function seedUniversity(array $data): void
+    {
+        $university = University::query()->updateOrCreate(
+            ['code' => $data['code']],
+            [
+                'name' => $data['name'],
+                'domain' => $data['domain'],
+                'status' => 'Active',
+            ],
+        );
+
+        $admin = User::query()->updateOrCreate(
+            ['email' => $data['admin']['email']],
+            [
+                'name' => $data['admin']['name'],
+                'university_id' => $university->id,
+                'role' => 'Admin',
+                'access_status' => 'Active',
+                'avatar' => $data['admin']['avatar'],
+                'password' => Hash::make('password'),
+            ],
+        );
+
+        foreach ($data['courses'] as $course) {
             Course::query()->updateOrCreate(
-                ['code' => $course['code']],
-                [...$course, 'is_active' => true],
+                ['university_id' => $university->id, 'code' => $course['code']],
+                [...$course, 'university_id' => $university->id, 'is_active' => true],
             );
         }
 
-        $courseStudentNames = [
-            'Computer Science' => [
-                ['Amina Yusuf', 'amina@student.edu', 'BCS-001', 'Year 1'],
-                ['Samuel Njoroge', 'samuel.bcs@student.edu', 'BCS-002', 'Year 1'],
-                ['Faith Kamau', 'faith.bcs@student.edu', 'BCS-003', 'Year 2'],
-                ['Peter Ochieng', 'peter.bcs@student.edu', 'BCS-004', 'Year 2'],
-                ['Zainab Ali', 'zainab.bcs@student.edu', 'BCS-005', 'Year 3'],
-            ],
-            'Information Technology' => [
-                ['Brian Otieno', 'brian@student.edu', 'BIT-001', 'Year 1'],
-                ['Diana Wambui', 'diana.bit@student.edu', 'BIT-002', 'Year 2'],
-                ['James Kiprop', 'james.bit@student.edu', 'BIT-003', 'Year 3'],
-                ['Mercy Akinyi', 'mercy.bit@student.edu', 'BIT-004', 'Year 3'],
-                ['Oscar Mutua', 'oscar.bit@student.edu', 'BIT-005', 'Year 4'],
-            ],
-            'Software Engineering' => [
-                ['Kevin Mwangi', 'kevin@student.edu', 'BSE-001', 'Year 1'],
-                ['Hannah Chebet', 'hannah.bse@student.edu', 'BSE-002', 'Year 1'],
-                ['Ian Odhiambo', 'ian.bse@student.edu', 'BSE-003', 'Year 2'],
-                ['Joy Wanjiru', 'joy.bse@student.edu', 'BSE-004', 'Year 3'],
-                ['Leo Barasa', 'leo.bse@student.edu', 'BSE-005', 'Year 4'],
-            ],
-            'Data Science' => [
-                ['Linet Achieng', 'linet@student.edu', 'BDS-001', 'Year 1'],
-                ['Mark Tanui', 'mark.bds@student.edu', 'BDS-002', 'Year 2'],
-                ['Nora Patel', 'nora.bds@student.edu', 'BDS-003', 'Year 2'],
-                ['Owen Kibet', 'owen.bds@student.edu', 'BDS-004', 'Year 3'],
-                ['Pauline Ngugi', 'pauline.bds@student.edu', 'BDS-005', 'Year 4'],
-            ],
-        ];
+        foreach ($data['students'] as [$name, $email, $reg, $year, $courseCode]) {
+            $course = Course::query()
+                ->where('university_id', $university->id)
+                ->where('code', $courseCode)
+                ->first();
 
-        $users = [
-            ['name' => 'Richard Jumbe', 'email' => 'jumbe@admin.com', 'reg_number' => 'ADM-001', 'course' => 'Computer Science', 'year' => 'Year 1', 'class_group' => 'BCS-GROUP', 'role' => 'Admin', 'access_status' => 'Active', 'avatar' => 'RJ'],
-        ];
+            $parts = explode(' ', $name);
+            $avatar = strtoupper(substr($parts[0], 0, 1).substr(end($parts), 0, 1));
 
-        foreach ($courseStudentNames as $courseName => $students) {
-            $course = Course::query()->where('name', $courseName)->first();
-            $code = $course?->code ?? 'GEN';
-
-            foreach ($students as [$name, $email, $reg, $year]) {
-                $parts = explode(' ', $name);
-                $avatar = strtoupper(substr($parts[0], 0, 1).substr(end($parts), 0, 1));
-
-                $users[] = [
+            User::query()->updateOrCreate(
+                ['email' => $email],
+                [
                     'name' => $name,
-                    'email' => $email,
+                    'university_id' => $university->id,
                     'reg_number' => $reg,
-                    'course' => $courseName,
+                    'course_id' => $course?->id,
+                    'course' => $course?->name,
                     'year' => $year,
-                    'class_group' => "{$code}-GROUP",
+                    'class_group' => "{$courseCode}-GROUP",
                     'role' => 'Student',
                     'access_status' => 'Active',
                     'avatar' => $avatar,
-                ];
-            }
-        }
-
-        foreach ($users as $user) {
-            $course = Course::query()->where('name', $user['course'])->first();
-
-            User::query()->updateOrCreate(
-                ['email' => $user['email']],
-                [...$user, 'course_id' => $course?->id, 'password' => Hash::make('password')],
+                    'password' => Hash::make('password'),
+                ],
             );
         }
 
-        foreach (Course::query()->get() as $course) {
+        // Build the auto class group per course and assign its students.
+        foreach (Course::query()->where('university_id', $university->id)->get() as $course) {
             $group = AcademicGroup::query()->updateOrCreate(
                 ['course_id' => $course->id],
                 [
+                    'university_id' => $university->id,
                     'name' => "{$course->name} Academic Group",
                     'code' => "{$course->code}-GROUP",
-                    'description' => "Auto-created academic group for {$course->name}.",
+                    'description' => "Academic group for {$course->name} at {$university->name}.",
                     'study_year' => null,
                     'type' => 'class',
                     'joined' => true,
@@ -124,225 +157,184 @@ class DatabaseSeeder extends Seeder
                 ->pluck('id');
 
             $group->members()->sync($studentIds);
+
+            $this->seedGroupConversation($group, $university->id, $admin->id, $studentIds->all());
         }
 
-        $bcs = AcademicGroup::query()->where('code', 'BCS-GROUP')->first();
-        $admin = User::query()->where('email', 'jumbe@admin.com')->first();
-        $amina = User::query()->where('email', 'amina@student.edu')->first();
+        $this->seedCommunity($university, $admin->id);
+    }
 
-        if ($bcs && $admin) {
-            $post = DiscussionPost::query()->updateOrCreate(
-                ['academic_group_id' => $bcs->id, 'title' => 'How should we structure the algorithms revision sheet?'],
-                [
-                    'user_id' => $admin->id,
-                    'body' => 'I suggest sections for complexity, sorting, graphs, and dynamic programming.',
+    private function seedGroupConversation(AcademicGroup $group, int $universityId, int $adminId, array $studentIds): void
+    {
+        if (empty($studentIds)) {
+            return;
+        }
+
+        $first = $studentIds[0];
+        $second = $studentIds[1] ?? $first;
+
+        GroupMessage::query()->updateOrCreate(
+            ['academic_group_id' => $group->id, 'user_id' => $first, 'body' => "Welcome to {$group->name}. Share notes and ask questions here."],
+            ['university_id' => $universityId],
+        );
+
+        GroupMessage::query()->updateOrCreate(
+            ['academic_group_id' => $group->id, 'user_id' => $second, 'body' => 'Thanks! Looking forward to collaborating with everyone.'],
+            ['university_id' => $universityId],
+        );
+
+        DiscussionPost::query()->updateOrCreate(
+            ['academic_group_id' => $group->id, 'title' => 'Revision plan for this semester'],
+            ['university_id' => $universityId, 'user_id' => $first, 'body' => 'Let us coordinate weekly revision sessions and share past papers.'],
+        );
+
+        Announcement::query()->updateOrCreate(
+            ['academic_group_id' => $group->id, 'title' => 'Resource submission guidelines'],
+            [
+                'university_id' => $universityId,
+                'user_id' => $adminId,
+                'body' => 'Upload study materials via the chat attach button so they are shared with the whole group.',
+                'is_pinned' => true,
+            ],
+        );
+
+        // Seed one playable voice message so testers can verify audio playback.
+        $this->seedVoiceMessage($group, $universityId, $first);
+    }
+
+    private function seedVoiceMessage(AcademicGroup $group, int $universityId, int $authorId): void
+    {
+        $fileName = "seed-voice-group-{$group->id}.wav";
+        $path = "voice-messages/{$fileName}";
+
+        if (! Storage::disk('public')->exists($path)) {
+            Storage::disk('public')->put($path, $this->generateToneWav(1.2));
+        }
+
+        $size = Storage::disk('public')->size($path);
+
+        $message = GroupMessage::query()->updateOrCreate(
+            ['academic_group_id' => $group->id, 'user_id' => $authorId, 'body' => 'Shared audio'],
+            [
+                'university_id' => $universityId,
+                'attachment' => [
+                    'name' => 'Welcome voice note.wav',
+                    'type' => 'AUDIO',
+                    'mediaKind' => 'audio',
+                    'attachmentType' => 'voice',
+                    'mime' => 'audio/wav',
+                    'duration' => 1.2,
                 ],
-            );
+            ],
+        );
 
-            if ($amina) {
-                DiscussionComment::query()->updateOrCreate(
-                    ['discussion_post_id' => $post->id, 'user_id' => $amina->id, 'body' => 'I can handle graphs and BFS/DFS examples.'],
-                    [],
-                );
-            }
+        $resource = AcademicResource::query()->updateOrCreate(
+            ['group_message_id' => $message->id],
+            [
+                'university_id' => $universityId,
+                'academic_group_id' => $group->id,
+                'user_id' => $authorId,
+                'name' => 'Welcome voice note.wav',
+                'type' => 'AUDIO',
+                'size' => $this->humanSize($size),
+                'url' => '/storage/'.$path,
+                'description' => "Voice note shared in {$group->name}.",
+                'status' => 'approved',
+            ],
+        );
+
+        $message->update(['attachment' => array_merge($message->attachment ?? [], [
+            'resourceId' => $resource->id,
+        ])]);
+    }
+
+    private function seedCommunity(University $university, int $adminId): void
+    {
+        $classGroups = AcademicGroup::query()
+            ->where('university_id', $university->id)
+            ->classGroups()
+            ->get();
+
+        if ($classGroups->isEmpty()) {
+            return;
         }
 
-        foreach (AcademicGroup::query()->classGroups()->with('course')->get() as $group) {
-            $courseStudents = User::query()
-                ->where('role', 'Student')
-                ->where('course_id', $group->course_id)
-                ->orderBy('id')
-                ->get();
+        $community = AcademicGroup::query()->updateOrCreate(
+            ['university_id' => $university->id, 'code' => 'COMM-'.$university->code],
+            [
+                'course_id' => null,
+                'created_by' => $adminId,
+                'name' => "{$university->name} Community",
+                'description' => "Cross-course community for all {$university->name} students.",
+                'study_year' => null,
+                'type' => 'community',
+                'joined' => true,
+                'accent' => 'secondary',
+            ],
+        );
 
-            if ($courseStudents->isEmpty()) {
-                continue;
-            }
+        $community->linkedClassGroups()->sync($classGroups->pluck('id'));
 
-            $first = $courseStudents->first();
-            $second = $courseStudents->skip(1)->first() ?? $first;
+        foreach ($classGroups as $classGroup) {
+            GroupAccess::syncCommunityMembersFromClassGroup($community, $classGroup);
+        }
 
+        $member = $community->activeMembers()->where('role', 'Student')->first();
+
+        GroupMessage::query()->updateOrCreate(
+            ['academic_group_id' => $community->id, 'user_id' => $adminId, 'body' => "Welcome to the {$university->name} community space."],
+            ['university_id' => $university->id],
+        );
+
+        if ($member) {
             GroupMessage::query()->updateOrCreate(
-                [
-                    'academic_group_id' => $group->id,
-                    'user_id' => $first->id,
-                    'body' => "Welcome to {$group->name}. Share notes and resources here.",
-                ],
-                [],
-            );
-
-            GroupMessage::query()->updateOrCreate(
-                [
-                    'academic_group_id' => $group->id,
-                    'user_id' => $second->id,
-                    'body' => 'Thanks. Upload study materials using the attach button in chat.',
-                ],
-                [],
+                ['academic_group_id' => $community->id, 'user_id' => $member->id, 'body' => 'Great to meet students from other courses here!'],
+                ['university_id' => $university->id],
             );
         }
+    }
 
-        $classGroups = AcademicGroup::query()->classGroups()->with('course')->get();
-        $allStudents = User::query()->where('role', 'Student')->orderBy('id')->get();
+    private function generateToneWav(float $seconds, int $sampleRate = 8000, int $frequency = 440): string
+    {
+        $numSamples = (int) ($sampleRate * $seconds);
+        $data = '';
 
-        if ($admin && $classGroups->isNotEmpty() && $allStudents->isNotEmpty()) {
-            $community = AcademicGroup::query()->updateOrCreate(
-                ['code' => 'COMM-ALL'],
-                [
-                    'course_id' => null,
-                    'created_by' => $admin->id,
-                    'name' => 'School of Computing Community',
-                    'description' => 'Cross-course community for all computing students to collaborate.',
-                    'study_year' => null,
-                    'type' => 'community',
-                    'joined' => true,
-                    'accent' => 'secondary',
-                ],
-            );
-
-            $community->linkedClassGroups()->sync($classGroups->pluck('id'));
-
-            foreach ($classGroups as $classGroup) {
-                GroupAccess::syncCommunityMembersFromClassGroup($community, $classGroup);
-            }
-
-            $welcomeStudent = $allStudents->first();
-            $secondStudent = $allStudents->skip(1)->first() ?? $welcomeStudent;
-            $thirdStudent = $allStudents->skip(2)->first() ?? $welcomeStudent;
-
-            GroupMessage::query()->updateOrCreate(
-                [
-                    'academic_group_id' => $community->id,
-                    'user_id' => $admin->id,
-                    'body' => 'Welcome to the School of Computing Community. BCS, BIT, BSE, and BDS students can chat and share resources here.',
-                ],
-                [],
-            );
-
-            GroupMessage::query()->updateOrCreate(
-                [
-                    'academic_group_id' => $community->id,
-                    'user_id' => $welcomeStudent->id,
-                    'body' => 'Great to have one place to meet students from other courses.',
-                ],
-                [],
-            );
-
-            GroupMessage::query()->updateOrCreate(
-                [
-                    'academic_group_id' => $community->id,
-                    'user_id' => $secondStudent->id,
-                    'body' => 'I will share my revision notes after the next lab session.',
-                ],
-                [],
-            );
-
-            $replyMessage = GroupMessage::query()->updateOrCreate(
-                [
-                    'academic_group_id' => $community->id,
-                    'user_id' => $thirdStudent->id,
-                    'body' => 'Please also post any internship opportunities you hear about.',
-                ],
-                [],
-            );
-
-            GroupMessage::query()->updateOrCreate(
-                [
-                    'academic_group_id' => $community->id,
-                    'user_id' => $welcomeStudent->id,
-                    'body' => 'Will do. I know two openings from last semester.',
-                    'reply_to_id' => $replyMessage->id,
-                ],
-                [],
-            );
-
-            $communityPost = DiscussionPost::query()->updateOrCreate(
-                [
-                    'academic_group_id' => $community->id,
-                    'title' => 'End-of-semester study group meetups',
-                ],
-                [
-                    'user_id' => $secondStudent->id,
-                    'body' => 'Should we organize weekly meetups in the community chat or in person?',
-                ],
-            );
-
-            DiscussionComment::query()->updateOrCreate(
-                [
-                    'discussion_post_id' => $communityPost->id,
-                    'user_id' => $thirdStudent->id,
-                    'body' => 'Weekly online check-ins in this community would work best for me.',
-                ],
-                [],
-            );
-
-            AcademicResource::query()->updateOrCreate(
-                [
-                    'academic_group_id' => $community->id,
-                    'name' => 'Community Guidelines.txt',
-                ],
-                [
-                    'user_id' => $admin->id,
-                    'type' => 'OTHER',
-                    'size' => '2 KB',
-                    'url' => null,
-                    'description' => 'Simple community rules: be respectful, share useful materials, and help each other.',
-                    'status' => 'approved',
-                ],
-            );
-
-            Announcement::query()->updateOrCreate(
-                [
-                    'academic_group_id' => $community->id,
-                    'title' => 'End-of-semester collaboration reminder',
-                ],
-                [
-                    'user_id' => $admin->id,
-                    'body' => 'Use this community to coordinate revision groups, share internship leads, and post official updates from your courses.',
-                    'is_pinned' => true,
-                ],
-            );
+        for ($i = 0; $i < $numSamples; $i++) {
+            $sample = (int) (0.3 * 32767 * sin(2 * M_PI * $frequency * ($i / $sampleRate)));
+            $data .= pack('v', $sample & 0xFFFF);
         }
 
-        $firstClassGroup = AcademicGroup::query()->classGroups()->first();
-        if ($admin && $firstClassGroup) {
-            Announcement::query()->updateOrCreate(
-                [
-                    'academic_group_id' => $firstClassGroup->id,
-                    'title' => 'Assignment submission guidelines',
-                ],
-                [
-                    'user_id' => $admin->id,
-                    'body' => 'Upload draft materials to the Resources tab for peer review before final submission.',
-                    'is_pinned' => true,
-                ],
-            );
+        $subchunk2 = strlen($data);
+        $byteRate = $sampleRate * 2;
+
+        $header = 'RIFF'
+            .pack('V', 36 + $subchunk2)
+            .'WAVE'
+            .'fmt '
+            .pack('V', 16)
+            .pack('v', 1)
+            .pack('v', 1)
+            .pack('V', $sampleRate)
+            .pack('V', $byteRate)
+            .pack('v', 2)
+            .pack('v', 16)
+            .'data'
+            .pack('V', $subchunk2);
+
+        return $header.$data;
+    }
+
+    private function humanSize(int $bytes): string
+    {
+        $units = ['B', 'KB', 'MB', 'GB'];
+        $size = max($bytes, 0);
+        $unit = 0;
+
+        while ($size >= 1024 && $unit < count($units) - 1) {
+            $size /= 1024;
+            $unit++;
         }
 
-        foreach (User::query()->get() as $user) {
-            Notification::query()->updateOrCreate(
-                ['user_id' => $user->id, 'title' => 'Welcome to your academic workspace'],
-                [
-                    'type' => 'general',
-                    'body' => 'Your dashboard now loads collaboration data from the backend.',
-                    'link' => '/',
-                ],
-            );
-        }
-
-        $sampleStudent = User::query()->where('email', 'amina@student.edu')->first();
-        $seededCommunity = AcademicGroup::query()->where('code', 'COMM-ALL')->first();
-        if ($sampleStudent && $seededCommunity) {
-            Notification::query()->updateOrCreate(
-                [
-                    'user_id' => $sampleStudent->id,
-                    'title' => 'Official announcement',
-                    'type' => 'announcement',
-                ],
-                [
-                    'body' => 'End-of-semester collaboration reminder',
-                    'link' => '/groups/'.$seededCommunity->id,
-                    'academic_group_id' => $seededCommunity->id,
-                ],
-            );
-        }
+        return round($size, $unit === 0 ? 0 : 1).' '.$units[$unit];
     }
 }

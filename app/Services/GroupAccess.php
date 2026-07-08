@@ -10,11 +10,18 @@ class GroupAccess
 {
     public static function accessibleGroupIds(User $user): Collection
     {
-        if ($user->role === 'Admin') {
+        if ($user->isSuperAdmin()) {
             return AcademicGroup::query()->pluck('id');
         }
 
+        if ($user->isUniversityAdmin()) {
+            return AcademicGroup::query()
+                ->where('university_id', $user->university_id)
+                ->pluck('id');
+        }
+
         return AcademicGroup::query()
+            ->where('university_id', $user->university_id)
             ->where(function ($query) use ($user) {
                 $query->where(function ($classQuery) use ($user) {
                     $classQuery->where('type', 'class')

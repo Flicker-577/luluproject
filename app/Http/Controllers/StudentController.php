@@ -11,13 +11,18 @@ class StudentController extends Controller
 {
     public function index(Request $request): JsonResponse
     {
-        abort_unless($request->user()?->role === 'Admin', 403);
+        $admin = $request->user();
+        abort_unless($admin?->isAdmin(), 403);
 
         $search = trim((string) $request->query('search'));
         $status = $request->query('status');
+        $universityFilter = $request->query('university');
 
         $students = User::query()
             ->where('role', 'Student')
+            ->with('university')
+            ->when(! $admin->isSuperAdmin(), fn ($query) => $query->where('university_id', $admin->university_id))
+            ->when($admin->isSuperAdmin() && $universityFilter, fn ($query) => $query->where('university_id', (int) $universityFilter))
             ->when($search, function ($query) use ($search) {
                 $query->where(function ($query) use ($search) {
                     $query->where('name', 'like', "%{$search}%")
@@ -31,11 +36,15 @@ class StudentController extends Controller
             ->get()
             ->map(fn (User $user) => $this->studentPayload($user));
 
+        $adminsQuery = User::query()
+            ->where('role', 'Admin')
+            ->when(! $admin->isSuperAdmin(), fn ($query) => $query->where('university_id', $admin->university_id));
+
         return response()->json([
             'students' => $students,
             'summary' => [
                 'students' => $students->count(),
-                'admins' => User::query()->where('role', 'Admin')->count(),
+                'admins' => $adminsQuery->count(),
                 'blocked' => $students->where('accessStatus', 'Blocked')->count(),
                 'readOnly' => $students->where('accessStatus', 'Read-only')->count(),
             ],
@@ -44,8 +53,10 @@ class StudentController extends Controller
 
     public function update(Request $request, User $student): JsonResponse
     {
-        abort_unless($request->user()?->role === 'Admin', 403);
+        $admin = $request->user();
+        abort_unless($admin?->isAdmin(), 403);
         abort_unless($student->role === 'Student', 403);
+        \App\Services\Tenancy::authorizeUniversity($admin, $student->university_id);
 
         $attributes = $request->validate([
             'accessStatus' => ['required', Rule::in(['Active', 'Read-only', 'Blocked'])],
@@ -73,6 +84,8 @@ class StudentController extends Controller
             'year' => $user->year,
             'bio' => $user->bio,
             'accessStatus' => $user->access_status ?? 'Active',
+            'universityId' => $user->university_id,
+            'universityName' => $user->relationLoaded('university') ? $user->university?->name : null,
         ];
     }
 }
